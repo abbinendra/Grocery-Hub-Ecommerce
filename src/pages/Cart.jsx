@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { calculateIndianChange } from '../utils/commerceAlgorithms';
 
 function Cart() {
   const [cartItems, setCartItems] = useState(() => {
@@ -14,10 +15,28 @@ function Cart() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [showRazorpay, setShowRazorpay] = useState(false);
+  const [showCOD, setShowCOD] = useState(false);
+  const [cashTendered, setCashTendered] = useState('');
 
   useEffect(() => {
     localStorage.setItem('cart', JSON.stringify(cartItems));
   }, [cartItems]);
+
+  const subtotal = cartItems.reduce(
+    (total, item) => total + item.price * item.quantity,
+    0
+  );
+  const discount = coupon.toUpperCase() === 'SAVE10' ? 10 : 0;
+  const totalAmount = subtotal + 40 - discount;
+  const tenderedAmount = cashTendered.trim() === '' ? NaN : Number(cashTendered);
+  const totalSupportsCashChange = Number.isSafeInteger(totalAmount) && totalAmount >= 0;
+  const cashIsValid = Number.isSafeInteger(tenderedAmount) && tenderedAmount >= 0;
+  const changeAmount = cashIsValid && totalSupportsCashChange
+    ? tenderedAmount - totalAmount
+    : null;
+  const changeBreakdown = changeAmount !== null && changeAmount >= 0
+    ? calculateIndianChange(changeAmount)
+    : null;
 
   const createOrder = async (paymentMethod) => {
     const token = localStorage.getItem('token');
@@ -35,7 +54,7 @@ function Cart() {
           quantity: item.quantity,
           price: item.price,
         })),
-        totalAmount: subtotal + 40 - (coupon.toUpperCase() === 'SAVE10' ? 10 : 0),
+        totalAmount,
         paymentMethod,
       },
       {
@@ -49,13 +68,19 @@ function Cart() {
   };
 
   const handleCOD = async () => {
+    if (!totalSupportsCashChange || !cashIsValid || changeAmount < 0 || !changeBreakdown) {
+      return;
+    }
+
     try {
-      await createOrder('Cash On Delivery');
+      const orderCreated = await createOrder('Cash On Delivery');
+      if (!orderCreated) return;
       setCartItems([]);
       localStorage.removeItem('cart');
-      setShowPaymentModal(false);
+      setShowCOD(false);
       setShowSuccess(true);
     } catch (error) {
+      console.error('Failed to place COD order:', error);
       alert('Failed to place order');
     }
   };
@@ -68,6 +93,7 @@ function Cart() {
       setShowRazorpay(false);
       setShowSuccess(true);
     } catch (error) {
+      console.error('Payment failed:', error);
       alert('Payment failed');
     }
   };
@@ -104,11 +130,6 @@ function Cart() {
   const removeItem = (name) => {
     setCartItems((prev) => prev.filter((item) => item.name !== name));
   };
-
-  const subtotal = cartItems.reduce(
-    (total, item) => total + item.price * item.quantity,
-    0
-  );
 
   return (
     <>
@@ -410,7 +431,7 @@ function Cart() {
             </div>
 
             <div style={{ marginBottom:'15px', color:'#4caf50' }}>
-              Coupon Discount: ₹{coupon.toUpperCase() === 'SAVE10' ? 10 : 0}
+              Coupon Discount: ₹{discount}
             </div>
 
             <div style={{ marginBottom: '15px' }}>
@@ -420,7 +441,7 @@ function Cart() {
             <hr />
 
             <h2 style={{ marginTop: '20px', color: '#4caf50' }}>
-              Total: ₹{subtotal + 40 - (coupon.toUpperCase() === 'SAVE10' ? 10 : 0)}
+              Total: ₹{totalAmount}
             </h2>
 
             <button
@@ -457,7 +478,11 @@ function Cart() {
             <h2 style={{ color:'#17174f', marginBottom:'25px' }}>Choose Payment Method</h2>
 
             <button
-              onClick={handleCOD}
+              onClick={() => {
+                setShowPaymentModal(false);
+                setCashTendered('');
+                setShowCOD(true);
+              }}
               style={{ width:'100%', padding:'15px', marginBottom:'15px', border:'none', borderRadius:'50px', background:'linear-gradient(90deg,#4caf50,#2e7d32)', color:'white', fontWeight:'700', cursor:'pointer' }}
             >
               Cash On Delivery
@@ -472,6 +497,65 @@ function Cart() {
             >
               Online Payment
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* COD cash and greedy change calculation */}
+      {showCOD && (
+        <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.55)', display:'flex', justifyContent:'center', alignItems:'center', zIndex:9999 }}>
+          <div style={{ background:'white', padding:'40px', borderRadius:'30px', width:'440px', textAlign:'center' }}>
+            <h2 style={{ color:'#17174f', marginBottom:'10px' }}>Cash On Delivery</h2>
+            <p style={{ color:'#666', marginTop:0 }}>Order total: <strong>₹{totalAmount}</strong></p>
+            <label htmlFor='cash-tendered' style={{ display:'block', textAlign:'left', color:'#17174f', fontWeight:'700', marginBottom:'8px' }}>
+              Cash provided to the delivery partner
+            </label>
+            <input
+              id='cash-tendered'
+              aria-label='Cash provided'
+              type='number'
+              min='0'
+              step='1'
+              value={cashTendered}
+              onChange={(event) => setCashTendered(event.target.value)}
+              placeholder='Enter whole rupees'
+              style={{ width:'100%', boxSizing:'border-box', padding:'13px', borderRadius:'12px', border:'1px solid #c8dfc8', marginBottom:'15px' }}
+            />
+            {!totalSupportsCashChange && (
+              <p role='alert' style={{ color:'#c62828', fontWeight:'700' }}>COD change is available only for whole-rupee order totals.</p>
+            )}
+            {cashTendered !== '' && !cashIsValid && (
+              <p role='alert' style={{ color:'#c62828', fontWeight:'700' }}>Enter a valid whole-rupee cash amount.</p>
+            )}
+            {cashIsValid && totalSupportsCashChange && changeAmount < 0 && (
+              <p role='alert' style={{ color:'#c62828', fontWeight:'700' }}>Insufficient cash. Please provide at least ₹{totalAmount}.</p>
+            )}
+            {changeBreakdown && (
+              <div style={{ textAlign:'left', background:'#f4fff4', borderRadius:'15px', padding:'16px', marginBottom:'18px' }}>
+                {changeAmount === 0 ? (
+                  <strong style={{ color:'#2e7d32' }}>Exact payment — no change required.</strong>
+                ) : (
+                  <>
+                    <strong style={{ color:'#2e7d32' }}>Change to return: ₹{changeAmount}</strong>
+                    <div style={{ marginTop:'10px', color:'#333' }}>
+                      {changeBreakdown.map(({ denomination, count }) => (
+                        <div key={denomination}>₹{denomination} × {count}</div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+            <div style={{ display:'flex', gap:'12px' }}>
+              <button onClick={() => setShowCOD(false)} style={{ flex:1, padding:'14px', border:'none', borderRadius:'50px', background:'#eef5ee', color:'#17174f', fontWeight:'700', cursor:'pointer' }}>Cancel</button>
+              <button
+                disabled={!changeBreakdown}
+                onClick={handleCOD}
+                style={{ flex:1, padding:'14px', border:'none', borderRadius:'50px', background: changeBreakdown ? 'linear-gradient(90deg,#4caf50,#2e7d32)' : '#bdbdbd', color:'white', fontWeight:'700', cursor: changeBreakdown ? 'pointer' : 'not-allowed' }}
+              >
+                Confirm COD Order
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -494,7 +578,7 @@ function Cart() {
 
               <div style={{ background:'white', color:'#17174f', borderRadius:'15px', padding:'20px', marginTop:'25px' }}>
                 <p>Price Summary</p>
-                <h1>₹{subtotal + 40 - (coupon.toUpperCase() === 'SAVE10' ? 10 : 0)}</h1>
+                <h1>₹{totalAmount}</h1>
               </div>
 
               <div style={{ background:'rgba(255,255,255,0.15)', padding:'16px', borderRadius:'15px', marginTop:'15px' }}>
@@ -577,7 +661,7 @@ function Cart() {
                 onClick={handleFakePayment}
                 style={{ marginTop:'auto', width:'100%', padding:'18px', border:'none', borderRadius:'50px', background:'#3395ff', color:'white', fontWeight:'800', fontSize:'18px', cursor:'pointer' }}
               >
-                Pay ₹{subtotal + 40 - (coupon.toUpperCase() === 'SAVE10' ? 10 : 0)}
+                Pay ₹{totalAmount}
               </button>
             </div>
 

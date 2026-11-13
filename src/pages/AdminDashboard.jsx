@@ -45,7 +45,6 @@ function AdminDashboard() {
       const { data } = await axios.get(
         'http://localhost:5000/api/orders/admin/stats'
       );
-
       setStats(data);
     } catch (error) {
       console.error(error);
